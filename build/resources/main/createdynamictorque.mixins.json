@@ -1,0 +1,28 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.dynamictorque.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.dynamictorque.mixin.DynamicTorqueMixinPlugin",
+  "mixins": [
+    "ClutchBlockEntityMixin",
+    "ClutchBlockMixin",
+    "DirectionalShaftHalvesBlockEntityMixin",
+    "GeneratingKineticBlockEntityMixin",
+    "KineticBlockEntityMixin",
+    "KineticNetworkMixin",
+    "RotationPropagatorAccessor",
+    "RotationPropagatorMixin",
+    "SpeedControllerBlockEntityMixin",
+    "StressGaugeBlockEntityMixin",
+    "aeronautics.SwivelBearingBlockEntityMixin"
+  ],
+  "client": [
+    "client.KineticBlockEntityRendererMixin",
+    "client.LevelRendererAccessorMixin",
+    "client.RotatingInstanceMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

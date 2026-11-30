@@ -1,0 +1,29 @@
+{
+  "createdynamictorque.configuration.title": "Настройки Create: Dynamic Torque",
+  "createdynamictorque.configuration.section.createdynamictorque.client.toml": "Клиентские настройки",
+  "createdynamictorque.configuration.section.createdynamictorque.client.toml.title": "Визуальные настройки клиента",
+  "createdynamictorque.configuration.visuals": "Визуализация",
+  "createdynamictorque.configuration.visuals.tooltip": "Опциональные клиентские фиксы и подсказки (мод остаётся совместимым с ванильными клиентами).",
+  "createdynamictorque.configuration.enableSmoothRotationFix": "Плавное вращение (фикс мигания)",
+  "createdynamictorque.configuration.enableSmoothRotationFix.tooltip": "Сохраняет непрерывную фазу угла при изменении скорости вращения, полностью убирая мигание/дёргание валов, шестерён, маховиков и подшипников Create: Aeronautics.",
+  "createdynamictorque.configuration.enableGogglesOverlay": "Подсказки в очках инженера",
+  "createdynamictorque.configuration.enableGogglesOverlay.tooltip": "Показывать крутящий момент (пН·м), угловую массу (кпг·м²), ускорение, нагрузку вала и данные аналогового сцепления в очках инженера.",
+
+  "createdynamictorque.tooltip.header": "Динамический момент:",
+  "createdynamictorque.tooltip.speed": "Скорость: %s об/м%s",
+  "createdynamictorque.tooltip.stalled": "Заклинило (недостаточно момента)",
+  "createdynamictorque.tooltip.inertia_source": "Источник: Инерция",
+  "createdynamictorque.tooltip.gen_torque": "Крутящий момент: +%s пН·м",
+  "createdynamictorque.tooltip.load_torque": "Нагрузка: -%s пН·м",
+  "createdynamictorque.tooltip.inertia": "Угловая масса: %s кпг·м² (Сеть: %s)",
+  "createdynamictorque.tooltip.shaft_load": "Нагрузка вала: %s пН·м (%s)",
+  "createdynamictorque.tooltip.net_torque": "Суммарный момент сети: %s пН·м",
+  "createdynamictorque.tooltip.kinetic_energy": "Кинетическая энергия: %s пДж",
+
+  "createdynamictorque.tooltip.clutch_header": "Аналоговое сцепление:",
+  "createdynamictorque.tooltip.clutch_disengaged": "Разъединено (0 пН·м)",
+  "createdynamictorque.tooltip.clutch_locked": "Заблокировано (как обычный вал)",
+  "createdynamictorque.tooltip.clutch_engagement": "Сцепление: %s (%s/15)",
+  "createdynamictorque.tooltip.clutch_torque_limit": "Передача: %s / %s пН·м",
+  "createdynamictorque.tooltip.clutch_slip": "Проскальзывание: %s об/м"
+}

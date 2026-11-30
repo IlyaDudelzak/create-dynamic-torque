@@ -1,0 +1,29 @@
+{
+  "createdynamictorque.configuration.title": "Create: Dynamic Torque Settings",
+  "createdynamictorque.configuration.section.createdynamictorque.client.toml": "Client Settings",
+  "createdynamictorque.configuration.section.createdynamictorque.client.toml.title": "Client Visual Settings",
+  "createdynamictorque.configuration.visuals": "Visuals",
+  "createdynamictorque.configuration.visuals.tooltip": "Client-side visual fixes and overlays (optional — server works without installing the mod on clients).",
+  "createdynamictorque.configuration.enableSmoothRotationFix": "Smooth Rotation Fix (No Flicker)",
+  "createdynamictorque.configuration.enableSmoothRotationFix.tooltip": "Preserves continuous rotation phase when RPM changes dynamically, eliminating visual angle-snapping/flickering on shafts, cogwheels, flywheels, and Aeronautics bearings.",
+  "createdynamictorque.configuration.enableGogglesOverlay": "Engineer's Goggles Overlay",
+  "createdynamictorque.configuration.enableGogglesOverlay.tooltip": "Show torque (pN·m), angular mass (kpg·m²), acceleration trend, shaft load %, and analog clutch stats in Engineer's Goggles.",
+
+  "createdynamictorque.tooltip.header": "Dynamic Torque:",
+  "createdynamictorque.tooltip.speed": "Speed: %s RPM%s",
+  "createdynamictorque.tooltip.stalled": "Stalled (Insufficient Torque)",
+  "createdynamictorque.tooltip.inertia_source": "Source: Inertia",
+  "createdynamictorque.tooltip.gen_torque": "Driving Torque: +%s pN·m",
+  "createdynamictorque.tooltip.load_torque": "Load Torque: -%s pN·m",
+  "createdynamictorque.tooltip.inertia": "Angular Mass: %s kpg·m² (Net: %s)",
+  "createdynamictorque.tooltip.shaft_load": "Shaft Torque: %s pN·m (%s)",
+  "createdynamictorque.tooltip.net_torque": "Net Network Torque: %s pN·m",
+  "createdynamictorque.tooltip.kinetic_energy": "Stored Energy: %s pJ",
+
+  "createdynamictorque.tooltip.clutch_header": "Analog Clutch:",
+  "createdynamictorque.tooltip.clutch_disengaged": "Disengaged (0 pN·m)",
+  "createdynamictorque.tooltip.clutch_locked": "Locked (Rigid Shaft)",
+  "createdynamictorque.tooltip.clutch_engagement": "Coupling: %s (%s/15)",
+  "createdynamictorque.tooltip.clutch_torque_limit": "Transfer: %s / %s pN·m",
+  "createdynamictorque.tooltip.clutch_slip": "Slip: %s RPM"
+}
