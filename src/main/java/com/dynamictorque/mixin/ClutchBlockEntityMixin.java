@@ -153,14 +153,14 @@ public abstract class ClutchBlockEntityMixin extends SplitShaftBlockEntity imple
         netA.refreshMembersAndTopologyIfNeeded();
         netB.refreshMembersAndTopologyIfNeeded();
 
-        double ratioA = netA.getGearRatio(kbeA);
-        double ratioB = netB.getGearRatio(kbeB);
+        double ratioA = netA.getLocalSolverRatioForMember(kbeA);
+        double ratioB = netB.getLocalSolverRatioForMember(kbeB);
         double engagement = cdt$getEngagementFraction();
 
         return new RotationalSolver.ClutchLink(
-                netA.getSolverState(),
+                netA.getSolverStateForMember(kbeA),
                 ratioA,
-                netB.getSolverState(),
+                netB.getSolverStateForMember(kbeB),
                 ratioB,
                 engagement,
                 DynamicTorqueConfig.SERVER.fluidClutchMaxTorquePNm.get(),

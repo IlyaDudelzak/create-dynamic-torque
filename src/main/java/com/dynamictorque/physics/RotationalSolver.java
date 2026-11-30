@@ -254,7 +254,7 @@ public final class RotationalSolver {
             // 2. Advance each network's angular velocity AND symplectic angular position (theta, omega)
             for (int i = 0; i < networks.size(); i++) {
                 NetworkState net = networks.get(i);
-                stepSingleNetwork(net, clutchTorqueRef[i], accumulatedAngleDeltaDeg[i], curve, config, subDt);
+                stepSingleNetworkSubstep(net, clutchTorqueRef[i], accumulatedAngleDeltaDeg[i], curve, config, subDt);
                 double dThetaDeg = net.baseRpm * 6.0 * subDt;
                 net.baseAngleDeg += dThetaDeg;
                 accumulatedAngleDeltaDeg[i] += dThetaDeg;
@@ -277,7 +277,7 @@ public final class RotationalSolver {
         return Math.max(config.minNetworkInertiaKpgM2(), net.effectiveInertiaKpgM2 + extra);
     }
 
-    private static void stepSingleNetwork(
+    static void stepSingleNetworkSubstep(
             NetworkState net,
             double clutchTorqueRefPNm,
             double accumulatedAngleDeltaDeg,

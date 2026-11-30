@@ -70,7 +70,10 @@ public final class DynamicTorqueConfig {
     }
 
     public static final class Server {
+        // General
         public final ModConfigSpec.BooleanValue enabled;
+        public final ModConfigSpec.BooleanValue useSegmentedDrivetrainSolver;
+        public final ModConfigSpec.DoubleValue reducerNaturalFreqRadSec;
 
         // Generator curve
         public final ModConfigSpec.DoubleValue lowSpeedTorqueMultiplier;
@@ -119,6 +122,14 @@ public final class DynamicTorqueConfig {
             b.push("general");
             enabled = b.comment("Enable Dynamic Torque & Inertia simulation across Create kinetic networks.")
                     .define("enabled", true);
+            useSegmentedDrivetrainSolver = b.comment(
+                    "EXPERIMENTAL: Splits each kinetic network into independent 1:1 physical shaft/gearbox segments " +
+                    "coupled only across speed-changing reducers (Large<->Small cogs, Speed Controller), analog Clutches, and SwivelBearings. " +
+                    "Disable to use the classic rigid-network solver.")
+                    .define("useSegmentedDrivetrainSolver", false);
+            reducerNaturalFreqRadSec = b.comment(
+                    "Coupling stiffness frequency (rad/s) across speed-changing reducers when useSegmentedDrivetrainSolver is enabled (higher = stiffer).")
+                    .defineInRange("reducerNaturalFreqRadSec", 22.0, 4.0, 80.0);
             b.pop();
 
             b.push("generator_curve");

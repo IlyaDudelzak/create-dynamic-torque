@@ -393,4 +393,44 @@ class DynamicTorquePhysicsTest {
         assertTrue(load.baseRpm > 60.0, "Load driven by L4 Steam Engine through 14/15 clutch should reach ~64 RPM, got: " + load.baseRpm);
         assertTrue(slipRpm < 1.5, "Slip at 14/15 on L4 Steam Engine must be < 1.5 RPM (was >20 RPM), got: " + slipRpm);
     }
+
+    @Test
+    void segmentedDrivetrainConservesGeneralizedMomentumAcrossReducersAndRunsPressAt32Rpm() {
+        GeneratorTorqueCurve curve = GeneratorTorqueCurve.defaults();
+        RotationalSolver.SolverConfig cfg = new RotationalSolver.SolverConfig(4, 0.5, 0.05, 256.0, 0.0, 1.0);
+
+        // 1. Free coasting 1:2 gear reducer: Seg A (I=100, w=30 RPM) coupled via g=+2.0 to Seg B (I=25, w=0 RPM)
+        // Generalized momentum L = I_A*w_A + g*I_B*w_B = 100*30 + 2*25*0 = 3000.
+        // Expected final equilibrium: w_A = 3000 / (100 + 4*25) = 15.0 RPM, w_B = 30.0 RPM!
+        SegmentedDrivetrainSolver.SegmentState segA = new SegmentedDrivetrainSolver.SegmentState(1L, 30.0, 0.0, 100.0);
+        SegmentedDrivetrainSolver.SegmentState segB = new SegmentedDrivetrainSolver.SegmentState(2L, 0.0, 0.0, 25.0);
+        SegmentedDrivetrainSolver.ReducerLink link = new SegmentedDrivetrainSolver.ReducerLink(
+                segA, segB, 2.0, 22.0, 1.0, 8192.0, 1
+        );
+
+        for (int tick = 0; tick < 80; tick++) {
+            SegmentedDrivetrainSolver.stepCoupledSegments(List.of(segA, segB), List.of(link), List.of(), curve, cfg, RotationalUnits.TICK_DT_SECONDS);
+        }
+        double genMomentum = 100.0 * segA.state.baseRpm + 2.0 * 25.0 * segB.state.baseRpm;
+        assertEquals(3000.0, genMomentum, 0.5, "Generalized momentum across reducer must be conserved!");
+        assertEquals(15.0, segA.state.baseRpm, 0.25);
+        assertEquals(30.0, segB.state.baseRpm, 0.5);
+
+        // 2. Water wheel (8 RPM, 32 pN*m) -> 2x -> 4x segmented chain driving Mechanical Press (8 pN*m)
+        SegmentedDrivetrainSolver.SegmentState s0 = new SegmentedDrivetrainSolver.SegmentState(10L, 0.0, 0.0, 25.0);
+        s0.state.generators.add(new RotationalSolver.GeneratorSpec(8.0, 32.0, 1.0, 1, false, 0.0));
+        SegmentedDrivetrainSolver.SegmentState s1 = new SegmentedDrivetrainSolver.SegmentState(11L, 0.0, 0.0, 3.0);
+        SegmentedDrivetrainSolver.SegmentState s2 = new SegmentedDrivetrainSolver.SegmentState(12L, 0.0, 0.0, 6.0);
+        s2.state.consumers.add(new RotationalSolver.ConsumerSpec(8.0, 1.0, 1.0));
+
+        SegmentedDrivetrainSolver.ReducerLink r01 = new SegmentedDrivetrainSolver.ReducerLink(s0, s1, -2.0, 22.0, 1.0, 8192.0, 1);
+        SegmentedDrivetrainSolver.ReducerLink r12 = new SegmentedDrivetrainSolver.ReducerLink(s1, s2, -2.0, 22.0, 1.0, 8192.0, 2);
+
+        for (int tick = 0; tick < 400; tick++) {
+            SegmentedDrivetrainSolver.stepCoupledSegments(List.of(s0, s1, s2), List.of(r01, r12), List.of(), curve, cfg, RotationalUnits.TICK_DT_SECONDS);
+        }
+        assertEquals(8.0, s0.state.baseRpm, 0.35, "Water wheel segment should settle at ~8 RPM");
+        assertEquals(-16.0, s1.state.baseRpm, 0.7, "Middle 2x segment should settle at ~-16 RPM");
+        assertEquals(32.0, s2.state.baseRpm, 1.2, "Press 4x segment should settle at ~32 RPM");
+    }
 }

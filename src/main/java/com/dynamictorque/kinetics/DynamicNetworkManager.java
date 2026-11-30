@@ -623,6 +623,8 @@ public final class DynamicNetworkManager {
         Iterator<Map.Entry<Long, DynamicKineticNetwork>> it = map.entrySet().iterator();
         double stopThreshold = DynamicTorqueConfig.SERVER.stopThresholdRpm.get();
 
+        boolean segmentedMode = DynamicTorqueConfig.SERVER.useSegmentedDrivetrainSolver.get();
+
         while (it.hasNext()) {
             DynamicKineticNetwork dyn = it.next().getValue();
             dyn.refreshMembersAndTopologyIfNeeded();
@@ -648,7 +650,11 @@ public final class DynamicNetworkManager {
                 it.remove();
                 continue;
             }
-            dyn.prepareForSolverStep();
+            if (segmentedMode) {
+                dyn.prepareSegmentsForSolverStep();
+            } else {
+                dyn.prepareForSolverStep();
+            }
             activeNetworks.add(dyn);
         }
 
@@ -656,23 +662,47 @@ public final class DynamicNetworkManager {
             return;
         }
 
-        // 3. Step the entire coupled system (semi-implicit with substeps!)
-        List<RotationalSolver.NetworkState> states = new ArrayList<>(activeNetworks.size());
-        for (DynamicKineticNetwork dyn : activeNetworks) {
-            states.add(dyn.getSolverState());
-        }
         GeneratorTorqueCurve curve = DynamicTorqueConfig.createTorqueCurve();
         RotationalSolver.SolverConfig solverConfig = DynamicTorqueConfig.createSolverConfig();
-        RotationalSolver.stepCoupled(states, clutchLinks, curve, solverConfig, RotationalUnits.TICK_DT_SECONDS);
 
-        // 4. Write clutch diagnostics back to ClutchBlockEntities
-        for (int i = 0; i < activeClutches.size(); i++) {
-            activeClutches.get(i).cdt$recordSolverDiagnostics(clutchLinks.get(i));
-        }
+        if (segmentedMode) {
+            // 3A. Experimental Segmented Drivetrain mode: 1:1 physical segments coupled ONLY at reducers & clutches!
+            List<com.dynamictorque.physics.SegmentedDrivetrainSolver.SegmentState> allSegments = new ArrayList<>();
+            List<com.dynamictorque.physics.SegmentedDrivetrainSolver.ReducerLink> allReducers = new ArrayList<>();
+            for (DynamicKineticNetwork dyn : activeNetworks) {
+                allSegments.addAll(dyn.getSegmentsView());
+                allReducers.addAll(dyn.getReducerLinksView());
+            }
+            com.dynamictorque.physics.SegmentedDrivetrainSolver.stepCoupledSegments(
+                    allSegments, allReducers, clutchLinks, curve, solverConfig, RotationalUnits.TICK_DT_SECONDS
+            );
 
-        // 5. Apply solved speeds back to all KineticBlockEntities & send throttled vanilla BlockEntity updates
-        for (DynamicKineticNetwork dyn : activeNetworks) {
-            dyn.applySolvedStateAndSyncClients(curve);
+            // 4. Write clutch diagnostics back to ClutchBlockEntities
+            for (int i = 0; i < activeClutches.size(); i++) {
+                activeClutches.get(i).cdt$recordSolverDiagnostics(clutchLinks.get(i));
+            }
+
+            // 5. Apply solved segment states back to all KineticBlockEntities & sync clients
+            for (DynamicKineticNetwork dyn : activeNetworks) {
+                dyn.applySolvedSegmentsAndSyncClients(curve);
+            }
+        } else {
+            // 3B. Classic monolithic rigid-network solver (exact analytical I_eff = sum I_i * r_i^2)
+            List<RotationalSolver.NetworkState> states = new ArrayList<>(activeNetworks.size());
+            for (DynamicKineticNetwork dyn : activeNetworks) {
+                states.add(dyn.getSolverState());
+            }
+            RotationalSolver.stepCoupled(states, clutchLinks, curve, solverConfig, RotationalUnits.TICK_DT_SECONDS);
+
+            // 4. Write clutch diagnostics back to ClutchBlockEntities
+            for (int i = 0; i < activeClutches.size(); i++) {
+                activeClutches.get(i).cdt$recordSolverDiagnostics(clutchLinks.get(i));
+            }
+
+            // 5. Apply solved speeds back to all KineticBlockEntities & send throttled vanilla BlockEntity updates
+            for (DynamicKineticNetwork dyn : activeNetworks) {
+                dyn.applySolvedStateAndSyncClients(curve);
+            }
         }
     }
 }

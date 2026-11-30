@@ -5,6 +5,7 @@ import com.dynamictorque.config.DynamicTorqueConfig;
 import com.dynamictorque.physics.GeneratorTorqueCurve;
 import com.dynamictorque.physics.RotationalSolver;
 import com.dynamictorque.physics.RotationalUnits;
+import com.dynamictorque.physics.SegmentedDrivetrainSolver;
 import com.dynamictorque.physics.TorqueShearAnalyzer;
 import com.simibubi.create.content.kinetics.KineticNetwork;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
@@ -37,6 +38,12 @@ public final class DynamicKineticNetwork {
     private final Map<KineticBlockEntity, Integer> overloadTicks = new IdentityHashMap<>();
     private final Map<BlockPos, Double> smoothedCvtRatios = new HashMap<>();
     private final Map<KineticBlockEntity, RotationalSolver.AngularCouplingSpec> activeAngularCouplings = new IdentityHashMap<>();
+
+    // Experimental segmented-drivetrain structures (1:1 shaft/gearbox segments + reducer links)
+    private final List<SegmentedDrivetrainSolver.SegmentState> segments = new ArrayList<>();
+    private final List<SegmentedDrivetrainSolver.ReducerLink> reducerLinks = new ArrayList<>();
+    private final Map<KineticBlockEntity, Integer> nodeSegmentIndex = new IdentityHashMap<>();
+    private final Map<KineticBlockEntity, Double> nodeSegmentLocalSign = new IdentityHashMap<>();
 
     private final RotationalSolver.NetworkState solverState;
     private KineticBlockEntity currentAnchor;
@@ -78,6 +85,39 @@ public final class DynamicKineticNetwork {
 
     public RotationalSolver.NetworkState getSolverState() {
         return solverState;
+    }
+
+    /**
+     * Returns the exact physics state owning {@code be} (its 1:1 segment state in segmented mode,
+     * or the whole network's solverState in classic mode) so Clutches couple directly to the right body!
+     */
+    public RotationalSolver.NetworkState getSolverStateForMember(KineticBlockEntity be) {
+        if (DynamicTorqueConfig.SERVER.useSegmentedDrivetrainSolver.get() && !segments.isEmpty()) {
+            Integer segIdx = nodeSegmentIndex.get(be);
+            if (segIdx != null && segIdx >= 0 && segIdx < segments.size()) {
+                return segments.get(segIdx).state;
+            }
+        }
+        return solverState;
+    }
+
+    /**
+     * Returns the signed ratio of {@code be} relative to {@link #getSolverStateForMember(KineticBlockEntity)}
+     * (either ±1.0 inside its 1:1 segment, or the full network gearRatio in classic mode).
+     */
+    public double getLocalSolverRatioForMember(KineticBlockEntity be) {
+        if (DynamicTorqueConfig.SERVER.useSegmentedDrivetrainSolver.get() && !segments.isEmpty()) {
+            return nodeSegmentLocalSign.getOrDefault(be, 1.0);
+        }
+        return gearRatios.getOrDefault(be, 1.0);
+    }
+
+    public List<SegmentedDrivetrainSolver.SegmentState> getSegmentsView() {
+        return Collections.unmodifiableList(segments);
+    }
+
+    public List<SegmentedDrivetrainSolver.ReducerLink> getReducerLinksView() {
+        return Collections.unmodifiableList(reducerLinks);
     }
 
     public Set<KineticBlockEntity> getMembersView() {
@@ -476,6 +516,110 @@ public final class DynamicKineticNetwork {
 
         solverState.baseRpm = anchorCurrentRpm;
         solverState.baseAngleDeg = anchorCurrentAngleDeg;
+        rebuildSegmentsFromSpanningTree();
+    }
+
+    /**
+     * Decomposes the BFS spanning tree into 1:1 physical segments (shafts, same-size cogs, gearboxes,
+     * belts, chain drives, locked clutches) separated ONLY at speed-changing reducers (|stepMod| != 1.0).
+     */
+    private void rebuildSegmentsFromSpanningTree() {
+        Map<KineticBlockEntity, Double> prevSegRpms = new IdentityHashMap<>();
+        Map<KineticBlockEntity, Double> prevSegAngles = new IdentityHashMap<>();
+        for (KineticBlockEntity be : indexedNodes) {
+            Integer oldIdx = nodeSegmentIndex.get(be);
+            if (oldIdx != null && oldIdx >= 0 && oldIdx < segments.size()) {
+                double oldSign = nodeSegmentLocalSign.getOrDefault(be, 1.0);
+                RotationalSolver.NetworkState st = segments.get(oldIdx).state;
+                prevSegRpms.put(be, st.baseRpm * oldSign);
+                prevSegAngles.put(be, st.baseAngleDeg * oldSign);
+            }
+        }
+
+        segments.clear();
+        reducerLinks.clear();
+        nodeSegmentIndex.clear();
+        nodeSegmentLocalSign.clear();
+
+        if (indexedNodes.isEmpty()) {
+            return;
+        }
+
+        int n = indexedNodes.size();
+        int[] segOfNode = new int[n];
+        double[] signOfNode = new double[n];
+        double[] segRefRatio = new double[n];
+        java.util.Arrays.fill(segOfNode, -1);
+
+        // Root node (anchor, index 0) starts segment 0
+        segOfNode[0] = 0;
+        signOfNode[0] = 1.0;
+        segRefRatio[0] = 1.0;
+        KineticBlockEntity rootBe = indexedNodes.get(0);
+        double rootRpm = prevSegRpms.getOrDefault(rootBe, solverState.baseRpm);
+        double rootAng = prevSegAngles.getOrDefault(rootBe, solverState.baseAngleDeg);
+        segments.add(new SegmentedDrivetrainSolver.SegmentState(id, rootRpm, rootAng, 1.0));
+
+        double reducerFreq = DynamicTorqueConfig.SERVER.reducerNaturalFreqRadSec.get();
+        double maxShaftTorque = DynamicTorqueConfig.SERVER.maxShaftTorquePNm.get();
+
+        // Walk spanningTreeEdges in BFS parent-before-child order
+        for (TorqueShearAnalyzer.TreeEdge edge : spanningTreeEdges) {
+            int pIdx = edge.parentIndex();
+            int cIdx = edge.childIndex();
+            if (pIdx < 0 || pIdx >= n || cIdx < 0 || cIdx >= n) continue;
+
+            int parentSeg = segOfNode[pIdx];
+            if (parentSeg < 0) parentSeg = 0;
+            double parentNetRatio = gearRatios.getOrDefault(indexedNodes.get(pIdx), 1.0);
+            double childNetRatio = edge.edgeGearRatio();
+            double stepMod = Math.abs(parentNetRatio) > 1.0e-6 ? (childNetRatio / parentNetRatio) : 1.0;
+
+            if (Math.abs(Math.abs(stepMod) - 1.0) < 1.0e-3) {
+                // 1:1 connection (shaft, gearbox, belt, chain drive, same-size cog) -> SAME physical segment!
+                segOfNode[cIdx] = parentSeg;
+                signOfNode[cIdx] = signOfNode[pIdx] * (stepMod >= 0.0 ? 1.0 : -1.0);
+            } else {
+                // Speed-changing reducer / overdrive -> NEW physical segment + ReducerLink!
+                int newSegIdx = segments.size();
+                segOfNode[cIdx] = newSegIdx;
+                signOfNode[cIdx] = 1.0;
+                segRefRatio[newSegIdx] = childNetRatio;
+
+                // Signed ratio from parentSeg anchor to newSeg anchor:
+                // child = (parentSegAnchor * signOfNode[pIdx]) * stepMod
+                double segToSegRatio = signOfNode[pIdx] * stepMod;
+
+                KineticBlockEntity childBe = indexedNodes.get(cIdx);
+                SegmentedDrivetrainSolver.SegmentState parentSegObj = segments.get(parentSeg);
+                double initRpm = prevSegRpms.getOrDefault(childBe, parentSegObj.state.baseRpm * segToSegRatio);
+                double initAng = prevSegAngles.getOrDefault(childBe, parentSegObj.state.baseAngleDeg * segToSegRatio);
+                long segId = id ^ ((long) (newSegIdx + 1) * 0x9E3779B97F4A7C15L);
+                if (segId == 0L) segId = -(newSegIdx + 1L);
+
+                SegmentedDrivetrainSolver.SegmentState childSegObj =
+                        new SegmentedDrivetrainSolver.SegmentState(segId, initRpm, initAng, 1.0);
+                segments.add(childSegObj);
+
+                double maxLinkTorque = maxShaftTorque > 0.0 ? maxShaftTorque * 1.5 : 0.0;
+                reducerLinks.add(new SegmentedDrivetrainSolver.ReducerLink(
+                        parentSegObj,
+                        childSegObj,
+                        segToSegRatio,
+                        reducerFreq,
+                        1.0,
+                        maxLinkTorque,
+                        cIdx
+                ));
+            }
+        }
+
+        for (int i = 0; i < n; i++) {
+            KineticBlockEntity be = indexedNodes.get(i);
+            int sIdx = segOfNode[i] >= 0 ? segOfNode[i] : 0;
+            nodeSegmentIndex.put(be, sIdx);
+            nodeSegmentLocalSign.put(be, signOfNode[i] == 0.0 ? 1.0 : signOfNode[i]);
+        }
     }
 
     private boolean checkAndSmoothSpeedControllerRatios() {
@@ -548,6 +692,228 @@ public final class DynamicKineticNetwork {
         // horizontal shafts through SpeedController (+1.0), diagonal cog meshing, gearboxes, chain drives, belts, clutches.
         // IMPORTANT: if exactMod == 0.0f, the blocks are DISCONNECTED (e.g. open/slipping clutch) — NEVER fall back to 1.0!
         return com.dynamictorque.mixin.RotationPropagatorAccessor.invokeGetRotationSpeedModifier(from, to);
+    }
+
+    /**
+     * Populates segment states (when experimental segmented drivetrain mode is enabled) before stepping.
+     */
+    public void prepareSegmentsForSolverStep() {
+        if (segments.isEmpty()) {
+            rebuildSegmentsFromSpanningTree();
+        }
+        activeAngularCouplings.clear();
+
+        double baseFriction = DynamicTorqueConfig.SERVER.baseBearingFriction.get();
+        double minInertia = DynamicTorqueConfig.SERVER.minNetworkInertia.get();
+        boolean aeroEnabled = DynamicTorqueConfig.SERVER.enableAeronauticsIntegration.get();
+
+        double[] segInertia = new double[segments.size()];
+        double[] segFriction = new double[segments.size()];
+        for (SegmentedDrivetrainSolver.SegmentState seg : segments) {
+            seg.state.generators.clear();
+            seg.state.consumers.clear();
+            seg.state.externalLoads.clear();
+            seg.state.angularCouplings.clear();
+            seg.state.maxAbsGearRatio = 1.0;
+        }
+
+        double totalRefInertia = 0.0;
+        for (KineticBlockEntity be : indexedNodes) {
+            if (be.isRemoved()) continue;
+            int sIdx = nodeSegmentIndex.getOrDefault(be, 0);
+            if (sIdx < 0 || sIdx >= segments.size()) continue;
+            double localSign = nodeSegmentLocalSign.getOrDefault(be, 1.0);
+            double netRatio = gearRatios.getOrDefault(be, 1.0);
+            RotationalSolver.NetworkState st = segments.get(sIdx).state;
+
+            double localInertia = InertiaRegistry.getInertiaKpgM2(be);
+            segInertia[sIdx] += localInertia;
+            segFriction[sIdx] += baseFriction;
+            totalRefInertia += localInertia * netRatio * netRatio;
+
+            float genSpeed = be.getGeneratedSpeed();
+            if (be.isSource() && Math.abs(genSpeed) > 1e-4f) {
+                boolean isCreative = be instanceof CreativeMotorBlockEntity;
+                double nominalTorque = Math.max(0.0, be.calculateAddedStressCapacity());
+                int dirSign = genSpeed >= 0 ? 1 : -1;
+                st.generators.add(new RotationalSolver.GeneratorSpec(
+                        Math.abs(genSpeed),
+                        nominalTorque,
+                        localSign,
+                        dirSign,
+                        isCreative,
+                        Math.abs(genSpeed)
+                ));
+            }
+
+            float stressImpact = be.calculateStressApplied();
+            if (stressImpact > 0.0f) {
+                double loadFactor = ConsumerLoadRegistry.getLoadFactor(be);
+                st.consumers.add(new RotationalSolver.ConsumerSpec(stressImpact, loadFactor, localSign));
+            }
+
+            if (aeroEnabled) {
+                double localRpm = st.baseRpm * localSign;
+                RotationalSolver.ExternalLoadSpec ext = AeronauticsCompat.sampleExternalLoad(be, localRpm, localSign);
+                if (ext != null) {
+                    st.externalLoads.add(ext);
+                }
+                RotationalSolver.AngularCouplingSpec ac = AeronauticsCompat.sampleAngularCoupling(be, localRpm, localSign);
+                if (ac != null) {
+                    st.angularCouplings.add(ac);
+                    activeAngularCouplings.put(be, ac);
+                }
+            }
+        }
+
+        for (int i = 0; i < segments.size(); i++) {
+            RotationalSolver.NetworkState st = segments.get(i).state;
+            st.effectiveInertiaKpgM2 = Math.max(minInertia, segInertia[i]);
+            st.bearingFrictionRefPNm = segFriction[i];
+        }
+        solverState.effectiveInertiaKpgM2 = Math.max(minInertia, totalRefInertia);
+    }
+
+    /**
+     * Applies solved segmented-drivetrain states back to every member KineticBlockEntity, checks
+     * reducer torque shear, applies SwivelBearing equal-and-opposite reaction impulses, and syncs clients.
+     */
+    public void applySolvedSegmentsAndSyncClients(GeneratorTorqueCurve curve) {
+        if (segments.isEmpty()) {
+            return;
+        }
+        // Keep root solverState mirrored to segment 0 for coasting-stop checks and mergers
+        RotationalSolver.NetworkState rootSeg = segments.get(0).state;
+        solverState.baseRpm = rootSeg.baseRpm;
+        solverState.baseAngleDeg = rootSeg.baseAngleDeg;
+        solverState.baseAccelRpmPerSec = rootSeg.baseAccelRpmPerSec;
+        solverState.netTorqueRefPNm = rootSeg.netTorqueRefPNm;
+        solverState.stalled = rootSeg.stalled;
+
+        boolean shearEnabled = DynamicTorqueConfig.SERVER.enableShaftShearing.get();
+        double maxShaftTorque = DynamicTorqueConfig.SERVER.maxShaftTorquePNm.get();
+        boolean aeroEnabled = DynamicTorqueConfig.SERVER.enableAeronauticsIntegration.get();
+        int syncInterval = DynamicTorqueConfig.SERVER.syncIntervalTicks.get();
+        double syncThreshold = DynamicTorqueConfig.SERVER.syncSpeedThresholdRpm.get();
+
+        // Check if any segment changed speed enough to sync the network cleanly on one tick
+        ticksSinceNetworkSync++;
+        boolean firstNetSync = Double.isNaN(lastNetworkSyncedBaseRpm);
+        double maxSpeedDelta = firstNetSync ? Double.MAX_VALUE : Math.abs(rootSeg.baseRpm - lastNetworkSyncedBaseRpm);
+        boolean crossedZeroOrSign = !firstNetSync && (
+                (lastNetworkSyncedBaseRpm == 0.0 && rootSeg.baseRpm != 0.0)
+                        || (lastNetworkSyncedBaseRpm != 0.0 && rootSeg.baseRpm == 0.0)
+                        || (lastNetworkSyncedBaseRpm * rootSeg.baseRpm < 0.0)
+        );
+        boolean networkNeedsSync = rebuiltThisTick
+                || firstNetSync
+                || crossedZeroOrSign
+                || (ticksSinceNetworkSync >= syncInterval && maxSpeedDelta >= syncThreshold)
+                || (ticksSinceNetworkSync >= 20 && maxSpeedDelta >= 0.1);
+        if (networkNeedsSync) {
+            lastNetworkSyncedBaseRpm = rootSeg.baseRpm;
+            ticksSinceNetworkSync = 0;
+        }
+
+        // Map reducer transmitted torques to their bridge blocks for Goggles & shear checks
+        Map<KineticBlockEntity, Double> bridgeTorque = new IdentityHashMap<>();
+        KineticBlockEntity toBreak = null;
+        double worstRatio = 1.0;
+        int graceTicks = DynamicTorqueConfig.SERVER.shearGraceTicks.get();
+        for (SegmentedDrivetrainSolver.ReducerLink rl : reducerLinks) {
+            if (rl.bridgeNodeIndex >= 0 && rl.bridgeNodeIndex < indexedNodes.size()) {
+                KineticBlockEntity bridgeBe = indexedNodes.get(rl.bridgeNodeIndex);
+                double maxLocalTorque = Math.max(Math.abs(rl.lastTorqueBPNm), Math.abs(rl.stepRatio * rl.lastTorqueBPNm));
+                bridgeTorque.put(bridgeBe, maxLocalTorque);
+                if (shearEnabled && maxShaftTorque > 0.0 && !rebuiltThisTick && !level.isClientSide) {
+                    double ratio = maxLocalTorque / maxShaftTorque;
+                    if (ratio > 1.0) {
+                        int count = overloadTicks.getOrDefault(bridgeBe, 0) + 1;
+                        overloadTicks.put(bridgeBe, count);
+                        if (count >= graceTicks && ratio > worstRatio) {
+                            worstRatio = ratio;
+                            toBreak = bridgeBe;
+                        }
+                    } else {
+                        overloadTicks.remove(bridgeBe);
+                    }
+                }
+            }
+        }
+
+        for (KineticBlockEntity be : indexedNodes) {
+            if (be.isRemoved()) continue;
+            int sIdx = nodeSegmentIndex.getOrDefault(be, 0);
+            if (sIdx < 0 || sIdx >= segments.size()) continue;
+            SegmentedDrivetrainSolver.SegmentState seg = segments.get(sIdx);
+            RotationalSolver.NetworkState st = seg.state;
+            double localSign = nodeSegmentLocalSign.getOrDefault(be, 1.0);
+            double netRatio = gearRatios.getOrDefault(be, 1.0);
+
+            double prevLocalRpm = be.getSpeed();
+            double localRpm = st.baseRpm * localSign;
+            double localAccel = st.baseAccelRpmPerSec * localSign;
+            double localAngleDeg = ((st.baseAngleDeg * localSign) % 360.0 + 360.0) % 360.0;
+
+            double localGenTorque = 0.0;
+            float genSpeed = be.getGeneratedSpeed();
+            if (be.isSource() && Math.abs(genSpeed) > 1e-4f) {
+                int dir = genSpeed >= 0 ? 1 : -1;
+                localGenTorque = dir * curve.computeTorque(
+                        Math.max(0.0, be.calculateAddedStressCapacity()),
+                        Math.abs(genSpeed),
+                        localRpm * dir
+                );
+            }
+            double localConsTorque = 0.0;
+            float impact = be.calculateStressApplied();
+            if (impact > 0.0f) {
+                localConsTorque = impact * ConsumerLoadRegistry.getLoadFactor(be);
+            }
+
+            if (be instanceof DynamicKineticBlockEntityAccess access) {
+                double rSq = Math.max(1.0e-6, netRatio * netRatio);
+                double localNetInertia = solverState.effectiveInertiaKpgM2 / rSq;
+                access.cdt$setDynamicNetworkId(seg.segmentId);
+                access.cdt$setDynamicGearRatio((float) localSign);
+                access.cdt$setNetworkBaseRpm((float) st.baseRpm);
+                access.cdt$setDynamicAngleDeg((float) localAngleDeg);
+                access.cdt$setDynamicSpeed((float) localRpm);
+                access.cdt$setDynamicAccelRpmPerSec((float) localAccel);
+                access.cdt$setDynamicStalled(st.stalled);
+                access.cdt$setNetworkEffectiveInertia((float) localNetInertia);
+                access.cdt$setNetworkNetTorque((float) (st.netTorqueRefPNm * localSign));
+                access.cdt$setLastLocalTorquePNm((float) (localGenTorque != 0.0 ? localGenTorque : -localConsTorque));
+                if (bridgeTorque.containsKey(be)) {
+                    access.cdt$setLastTransmittedTorquePNm(bridgeTorque.get(be).floatValue());
+                }
+                if (networkNeedsSync) {
+                    access.cdt$forceSyncToVanillaClients();
+                }
+            }
+
+            if (aeroEnabled) {
+                RotationalSolver.AngularCouplingSpec ac = activeAngularCouplings.get(be);
+                if (ac != null) {
+                    AeronauticsCompat.applySwivelBearingReactionAndSync(
+                            be,
+                            ac.appliedImpulseToNetPNmS,
+                            st.baseAngleDeltaDegThisTick * localSign,
+                            prevLocalRpm
+                    );
+                }
+            }
+        }
+
+        if (toBreak != null && !toBreak.isRemoved()) {
+            BlockPos pos = toBreak.getBlockPos();
+            overloadTicks.remove(toBreak);
+            if (level instanceof ServerLevel sl) {
+                sl.playSound(null, pos, SoundEvents.ITEM_BREAK, SoundSource.BLOCKS, 1.0f, 0.7f);
+                sl.sendParticles(ParticleTypes.CRIT, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 10, 0.3, 0.3, 0.3, 0.1);
+            }
+            level.destroyBlock(pos, true);
+        }
     }
 
     /**
