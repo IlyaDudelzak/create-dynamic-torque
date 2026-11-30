@@ -1,0 +1,31 @@
+# Gradle
+.gradle/
+build/
+out/
+classes/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.settings/
+.vscode/
+.classpath
+.project
+bin/
+
+# Eclipse
+*.launch
+
+# OS
+*.DS_Store
+
+# NeoForge run directory
+run/
+
+# Java crash & profiling logs
+hs_err_*.log
+replay_*.log
+*.hprof
+*.jfr

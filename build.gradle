@@ -4,7 +4,24 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.148'
 }
 
-version = mod_version
+def getBuildNumber() {
+    def bn = project.findProperty("build_number") ?: System.getenv("BUILD_NUMBER") ?: System.getenv("GITHUB_RUN_NUMBER")
+    if (bn != null && !bn.toString().trim().isEmpty()) {
+        return bn.toString().trim()
+    }
+    try {
+        def proc = "git rev-list --count HEAD".execute([], rootProject.rootDir)
+        proc.waitFor()
+        if (proc.exitValue() == 0) {
+            return proc.text.trim()
+        }
+    } catch (Exception ignored) {
+    }
+    return ""
+}
+
+def buildNumber = getBuildNumber()
+version = buildNumber ? "${mod_version}+build.${buildNumber}" : mod_version
 group = mod_group_id
 
 base {
@@ -99,7 +116,7 @@ tasks.withType(ProcessResources).configureEach {
             mod_id                 : mod_id,
             mod_name               : mod_name,
             mod_license            : mod_license,
-            mod_version            : mod_version,
+            mod_version            : project.version.toString(),
             mod_authors            : mod_authors,
             mod_description        : mod_description
     ]
@@ -108,6 +125,10 @@ tasks.withType(ProcessResources).configureEach {
     filesMatching(['META-INF/neoforge.mods.toml']) {
         expand replaceProperties
     }
+}
+
+tasks.named('jar', Jar) {
+    archiveVersion = "${project.version}+mc${minecraft_version}"
 }
 
 tasks.withType(JavaCompile).configureEach {

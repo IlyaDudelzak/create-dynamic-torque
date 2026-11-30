@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="createdynamictorque"
-version="0.1.0"
+version="0.1.0+build.42"
 displayName="Create: Dynamic Torque"
 authors="IlyaD"
 description='''Pure server-side mod replacing instant SU/RPM kinetics in Create with real moment of inertia (kpg*m^2), torque (pN*m), dynamic generator torque curves, analog vanilla clutches, and Create: Aeronautics physical bearing integration.'''
